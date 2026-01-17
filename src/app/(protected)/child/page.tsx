@@ -118,7 +118,6 @@ export default function ChildPage() {
       toast({ title: "Session complete!", description: "Your progress has been saved." });
       setSessionStarted(false);
     } catch (error) {
-      console.error("Error finishing session", error)
       toast({ variant: 'destructive', title: "Oh no!", description: "Could not save your session. Please try again." });
     } finally {
       setLoading(false);
