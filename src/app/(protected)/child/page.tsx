@@ -5,7 +5,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Volume2, Mic, Check, HelpCircle, Video } from 'lucide-react';
+import { Loader2, Volume2, Mic, Check, HelpCircle } from 'lucide-react';
 import { useFirestore, errorEmitter, FirestorePermissionError } from '@/firebase';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { textToSpeech } from '@/ai/flows/text-to-speech';
@@ -39,6 +39,10 @@ export default function ChildPage() {
   const animationFrameId = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
 
+  // New state variables for live feedback
+  const [lastTranscript, setLastTranscript] = useState<{ text: string; confidence: number } | null>(null);
+  const [isFaceDetected, setIsFaceDetected] = useState(false);
+
   const currentLetter = "क";
   
   useEffect(() => {
@@ -50,6 +54,7 @@ export default function ChildPage() {
                 delegate: 'GPU',
             },
             outputFaceBlendshapes: true,
+            outputFaceLandmarks: true, // Need this for detection status
             runningMode: 'VIDEO',
             numFaces: 1,
         });
@@ -69,16 +74,23 @@ export default function ChildPage() {
         lastVideoTimeRef.current = video.currentTime;
         const results = faceLandmarker.detectForVideo(video, Date.now());
 
-        if (results.faceBlendshapes && results.faceBlendshapes.length > 0) {
-            const blendshapes = results.faceBlendshapes[0].categories;
-            const eyeBlinkLeft = blendshapes.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
-            const eyeBlinkRight = blendshapes.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
-            
-            // Simplified focus score: 1 is focused, 0 is not. Penalized by blinking.
-            const blinkScore = 1 - (eyeBlinkLeft + eyeBlinkRight);
-            
-            // Use a moving average to smooth the score
-            setEyeFocusScore(prev => Math.max(0, Math.min(1, prev * 0.95 + blinkScore * 0.05)));
+        if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+            setIsFaceDetected(true);
+            if (results.faceBlendshapes && results.faceBlendshapes.length > 0) {
+              const blendshapes = results.faceBlendshapes[0].categories;
+              const eyeBlinkLeft = blendshapes.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
+              const eyeBlinkRight = blendshapes.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
+              
+              // Simplified focus score: 1 is focused, 0 is not. Penalized by blinking.
+              const blinkScore = 1 - (eyeBlinkLeft + eyeBlinkRight);
+              
+              // Use a moving average to smooth the score
+              setEyeFocusScore(prev => Math.max(0, Math.min(1, prev * 0.95 + blinkScore * 0.05)));
+            }
+        } else {
+            setIsFaceDetected(false);
+            // Optionally decay focus score when no face is detected
+            setEyeFocusScore(prev => Math.max(0, prev * 0.9));
         }
     }
 
@@ -140,6 +152,8 @@ export default function ChildPage() {
             const result = event.results[event.results.length - 1][0];
             const currentTranscript = result.transcript;
             const confidence = result.confidence;
+
+            setLastTranscript({ text: currentTranscript, confidence: parseFloat(confidence.toFixed(2)) });
             
             if (currentTranscript.trim() === currentLetter) {
                 toast({ title: "Correct!", description: `You said "${currentTranscript}"` });
@@ -155,10 +169,16 @@ export default function ChildPage() {
 
         recognition.onerror = (event: any) => {
             console.error('Speech recognition error', event.error);
+            let description = 'An error occurred during speech recognition.';
+            if (event.error === 'not-allowed') {
+                description = 'Microphone access denied. Please enable it in your browser settings.';
+            } else if (event.error === 'no-speech') {
+                description = 'No speech was detected. Please try again.';
+            }
             toast({
                 variant: 'destructive',
                 title: 'Recognition Error',
-                description: event.error === 'not-allowed' ? 'Microphone access denied.' : 'An error occurred during speech recognition.',
+                description: description,
             });
             setIsRecording(false);
         };
@@ -189,12 +209,13 @@ export default function ChildPage() {
 
   const handleSpeak = () => {
     if (!recognitionRef.current) {
-        toast({ variant: 'destructive', title: 'Not Supported', description: 'Speech recognition is not supported.' });
+        toast({ variant: 'destructive', title: 'Not Supported', description: 'Speech recognition is not supported in your browser.' });
         return;
     }
     if (isRecording) {
         recognitionRef.current.stop();
     } else {
+        setLastTranscript(null);
         setIsRecording(true);
         recognitionRef.current.start();
     }
@@ -207,6 +228,8 @@ export default function ChildPage() {
     setTotalResponseTime(0);
     setPhonemeScore(0);
     setEyeFocusScore(0);
+    setLastTranscript(null);
+    setIsFaceDetected(false);
     setStartTime(Date.now());
   };
 
@@ -252,6 +275,7 @@ export default function ChildPage() {
       if (sessionData.avgLatency > 3) riskScore += 30;
       if (sessionData.phonemeScore < 0.5) riskScore += 25;
       if (sessionData.eyeFocusScore < 0.5) riskScore += 15;
+      riskScore = Math.min(100, riskScore); // Cap score at 100
 
       const riskLevel = riskScore >= 70 ? "High" : riskScore >= 40 ? "Medium" : "Low";
       const recommendation = riskLevel === "High" ? "Use multisensory spatial learning and phoneme isolation" : riskLevel === "Medium" ? "Reinforce phonics with visual cues" : "Continue standard progression";
@@ -288,6 +312,8 @@ export default function ChildPage() {
 
   const welcomeMessage = useMemo(() => user?.displayName ? `Hi ${user.displayName.split(' ')[0]}, I’m Mitra 👋` : "Hi there, I'm Mitra 👋", [user]);
 
+  const avgLatency = attempts > 0 ? (totalResponseTime / attempts) / 1000 : 0;
+
   return (
     <div className="container mx-auto flex h-full flex-col items-center justify-center p-4">
       <div className="w-full max-w-2xl text-center">
@@ -304,7 +330,7 @@ export default function ChildPage() {
                 </CardFooter>
             </Card>
         ) : (
-            <Card className="text-center relative">
+            <Card className="text-center relative pt-8">
             <CardHeader>
                 <CardTitle>What letter is this?</CardTitle>
             </CardHeader>
@@ -322,6 +348,11 @@ export default function ChildPage() {
                     <Button variant="secondary" size="lg" className="bg-green-100 text-green-800 hover:bg-green-200" onClick={() => handleInteraction(false)}><Check className="mr-2"/> I Got It</Button>
                     <Button variant="secondary" size="lg" className="bg-red-100 text-red-800 hover:bg-red-200" onClick={() => handleInteraction(true)}><HelpCircle className="mr-2"/> I'm Stuck</Button>
                 </div>
+                {lastTranscript && (
+                    <div className="mt-4 text-sm text-muted-foreground">
+                        Heard: "{lastTranscript.text}" (confidence: {lastTranscript.confidence})
+                    </div>
+                )}
             </CardContent>
             <CardFooter>
                 <Button size="lg" className="w-full" onClick={handleFinishSession} disabled={loading}>
@@ -329,10 +360,25 @@ export default function ChildPage() {
                     Finish Session
                 </Button>
             </CardFooter>
+            
+            {/* Live Stats Panel */}
+            <div className="absolute top-4 left-4 text-left text-xs bg-black/10 p-2 rounded-md">
+                <h4 className="font-bold mb-1">Live Stats</h4>
+                <p>Attempts: {attempts}</p>
+                <p>Errors: {errors}</p>
+                <p>Avg Latency: {avgLatency.toFixed(2)}s</p>
+                <p>Phoneme: {phonemeScore.toFixed(2)}</p>
+                <p>Focus: {eyeFocusScore.toFixed(2)}</p>
+            </div>
+            
+            {/* Camera & Eye Tracking Panel */}
             <div className="absolute top-4 right-4 w-32">
                 <video ref={videoRef} className="w-full aspect-video rounded-md" autoPlay muted playsInline />
-                {!hasCameraPermission && <Alert variant="destructive" className="mt-2"><AlertDescription>Camera access needed.</AlertDescription></Alert>}
-                <div className='text-xs text-muted-foreground mt-1'>Focus: {eyeFocusScore.toFixed(2)}</div>
+                {!hasCameraPermission && <Alert variant="destructive" className="mt-2 text-xs p-2"><AlertDescription>Camera access needed.</AlertDescription></Alert>}
+                <div className='text-xs text-muted-foreground mt-1 text-left'>
+                    <div>Face: {isFaceDetected ? '✅ Detected' : '❌ Not Detected'}</div>
+                    <div>Focus: {eyeFocusScore.toFixed(2)}</div>
+                </div>
             </div>
             </Card>
         )}
