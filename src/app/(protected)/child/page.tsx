@@ -292,7 +292,10 @@ export default function ChildPage() {
 
   useEffect(() => {
     if (audioUrl && audioRef.current) {
-        audioRef.current.play().catch(e => console.error("Error playing audio", e));
+        audioRef.current.play().catch(e => {
+          console.error("Error playing audio", e);
+          setIsSpeaking(false);
+        });
     }
   }, [audioUrl]);
 
@@ -305,7 +308,6 @@ export default function ChildPage() {
     } catch (error) {
         console.error("Error generating speech", error);
         toast({ variant: 'destructive', title: 'Oops!', description: 'Could not generate audio for the letter.' });
-    } finally {
         setIsSpeaking(false);
     }
   };
@@ -434,7 +436,7 @@ export default function ChildPage() {
             </Card>
         )}
       </div>
-      <audio ref={audioRef} src={audioUrl || ''} onEnded={() => setIsSpeaking(false)} />
+      <audio ref={audioRef} src={audioUrl ?? undefined} onEnded={() => setIsSpeaking(false)} />
     </div>
   );
 }
