@@ -232,64 +232,79 @@ export default function ChildPage() {
     }
   }, [sessionStarted, faceLandmarker, predictWebcam, toast]);
 
+  const currentLetterRef = useRef(currentLetter);
+  useEffect(() => {
+    currentLetterRef.current = currentLetter;
+  }, [currentLetter]);
+
+  const handleInteractionRef = useRef(handleInteraction);
+  useEffect(() => {
+    handleInteractionRef.current = handleInteraction;
+  }, [handleInteraction]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    
+
     if (SpeechRecognition) {
-        recognitionRef.current = new SpeechRecognition();
-        const recognition = recognitionRef.current;
-        recognition.lang = selectedLang;
-        recognition.continuous = false;
-        recognition.interimResults = false;
-        recognition.maxAlternatives = 1;
+      const recognition = new SpeechRecognition();
+      recognitionRef.current = recognition;
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
 
-        recognition.onresult = (event: any) => {
-            const result = event.results[event.results.length - 1][0];
-            const currentTranscript = result.transcript;
-            const confidence = result.confidence;
+      recognition.onresult = (event: any) => {
+        const result = event.results[event.results.length - 1][0];
+        const currentTranscript = result.transcript;
+        const confidence = result.confidence;
 
-            setLastTranscript({ text: currentTranscript, confidence: parseFloat(confidence.toFixed(2)) });
-            
-            if (currentTranscript.trim() === currentLetter) {
-                toast({ title: "Correct!", description: `You said "${currentTranscript}"` });
-                handleInteraction(false);
-                setPhonemeScore(confidence);
-            } else {
-                toast({ variant: 'destructive', title: "Try Again!", description: `You said "${currentTranscript}", but the letter is "${currentLetter}"` });
-                handleInteraction(true);
-                setPhonemeScore(0);
-            }
-            setIsRecording(false);
-        };
+        setLastTranscript({ text: currentTranscript, confidence: parseFloat(confidence.toFixed(2)) });
 
-        recognition.onerror = (event: any) => {
-            console.error('Speech recognition error', event.error);
-            let description = 'An error occurred during speech recognition.';
-            if (event.error === 'not-allowed') {
-                description = 'Microphone access denied. Please enable it in your browser settings.';
-            } else if (event.error === 'no-speech') {
-                description = 'No speech was detected. Please try again.';
-            }
-            toast({
-                variant: 'destructive',
-                title: 'Recognition Error',
-                description: description,
-            });
-            setIsRecording(false);
-        };
-        
-        recognition.onend = () => setIsRecording(false);
+        if (currentTranscript.trim().toLowerCase() === currentLetterRef.current.toLowerCase()) {
+          toast({ title: "Correct!", description: `You said "${currentTranscript}"` });
+          handleInteractionRef.current(false);
+          setPhonemeScore(confidence);
+        } else {
+          toast({ variant: 'destructive', title: "Try Again!", description: `You said "${currentTranscript}", but the letter is "${currentLetterRef.current}"` });
+          handleInteractionRef.current(true);
+          setPhonemeScore(0);
+        }
+        setIsRecording(false);
+      };
+
+      recognition.onerror = (event: any) => {
+        console.error('Speech recognition error', event.error);
+        let description = 'An error occurred during speech recognition.';
+        if (event.error === 'not-allowed') {
+          description = 'Microphone access denied. Please enable it in your browser settings.';
+        } else if (event.error === 'no-speech') {
+          description = 'No speech was detected. Please try again.';
+        }
+        toast({
+          variant: 'destructive',
+          title: 'Recognition Error',
+          description: description,
+        });
+        setIsRecording(false);
+      };
+
+      recognition.onend = () => setIsRecording(false);
+    } else {
+      toast({ variant: 'destructive', title: 'Not Supported', description: 'Speech recognition is not supported in your browser.' });
     }
-  }, [currentLetter, handleInteraction, toast, selectedLang]);
+
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+      }
+    };
+  }, [toast]);
 
 
   useEffect(() => {
     if (audioUrl && audioRef.current) {
         audioRef.current.play().catch(e => {
           console.error("Error playing audio", e);
-          setIsSpeaking(false);
         });
     }
   }, [audioUrl]);
@@ -314,8 +329,10 @@ export default function ChildPage() {
     }
     if (isRecording) {
         recognitionRef.current.stop();
+        setIsRecording(false);
     } else {
         setLastTranscript(null);
+        recognitionRef.current.lang = selectedLang;
         setIsRecording(true);
         recognitionRef.current.start();
     }
