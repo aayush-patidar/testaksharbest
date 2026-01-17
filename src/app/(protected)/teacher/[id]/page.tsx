@@ -127,7 +127,8 @@ function TeachingPlan({ student }: { student: Student }) {
 }
 
 
-export default function StudentProfilePage({ params }: { params: { id: string } }) {
+export default function StudentProfilePage() {
+  const params = useParams<{ id: string }>();
   const { student, isLoading } = useStudentWithReport(params.id);
 
   if (isLoading) {
