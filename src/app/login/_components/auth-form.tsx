@@ -70,8 +70,14 @@ export function AuthForm() {
   const { toast } = useToast();
   const auth = useFirebaseAuth();
 
-  const signUpForm = useForm<SignUpValues>({ resolver: zodResolver(signUpSchema) });
-  const signInForm = useForm<SignInValues>({ resolver: zodResolver(signInSchema) });
+  const signUpForm = useForm<SignUpValues>({
+    resolver: zodResolver(signUpSchema),
+    defaultValues: { name: '', email: '', password: '' },
+  });
+  const signInForm = useForm<SignInValues>({
+    resolver: zodResolver(signInSchema),
+    defaultValues: { email: '', password: '' },
+  });
 
   const handleAuthError = (error: any) => {
     setLoading(false);
