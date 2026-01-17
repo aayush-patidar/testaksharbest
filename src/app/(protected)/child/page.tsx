@@ -147,18 +147,40 @@ export default function ChildPage() {
 
   useEffect(() => {
     async function createFaceLandmarker() {
-        const filesetResolver = await FilesetResolver.forVisionTasks('/wasm');
-        const landmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-            baseOptions: {
-                modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
-                delegate: 'GPU',
-            },
-            outputFaceBlendshapes: true,
-            outputFaceLandmarks: true,
-            runningMode: 'VIDEO',
-            numFaces: 1,
-        });
-        setFaceLandmarker(landmarker);
+        try {
+          const filesetResolver = await FilesetResolver.forVisionTasks('/wasm');
+          const landmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+              baseOptions: {
+                  modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                  delegate: 'GPU',
+              },
+              outputFaceBlendshapes: true,
+              outputFaceLandmarks: true,
+              runningMode: 'VIDEO',
+              numFaces: 1,
+          });
+          setFaceLandmarker(landmarker);
+          console.log('FaceLandmarker initialized successfully');
+        } catch (error) {
+          console.error('Error initializing FaceLandmarker:', error);
+          // Fall back to CPU if GPU fails
+          try {
+            const filesetResolver = await FilesetResolver.forVisionTasks('/wasm');
+            const landmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                },
+                outputFaceBlendshapes: true,
+                outputFaceLandmarks: true,
+                runningMode: 'VIDEO',
+                numFaces: 1,
+            });
+            setFaceLandmarker(landmarker);
+            console.log('FaceLandmarker initialized with CPU fallback');
+          } catch (fallbackError) {
+            console.error('Failed to initialize FaceLandmarker:', fallbackError);
+          }
+        }
     }
     createFaceLandmarker();
   }, []);
@@ -172,21 +194,26 @@ export default function ChildPage() {
     const video = videoRef.current;
     if (video.currentTime !== lastVideoTimeRef.current) {
         lastVideoTimeRef.current = video.currentTime;
-        const results = faceLandmarker.detectForVideo(video, Date.now());
+        try {
+          const results = faceLandmarker.detectForVideo(video, Date.now());
 
-        if (results.faceLandmarks && results.faceLandmarks.length > 0) {
-            setIsFaceDetected(true);
-            if (results.faceBlendshapes && results.faceBlendshapes.length > 0) {
-              const blendshapes = results.faceBlendshapes[0].categories;
-              const eyeBlinkLeft = blendshapes.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
-              const eyeBlinkRight = blendshapes.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
-              
-              const blinkScore = 1 - (eyeBlinkLeft + eyeBlinkRight);
-              setEyeFocusScore(prev => Math.max(0, Math.min(1, prev * 0.95 + blinkScore * 0.05)));
-            }
-        } else {
-            setIsFaceDetected(false);
-            setEyeFocusScore(prev => Math.max(0, prev * 0.9));
+          if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+              setIsFaceDetected(true);
+              if (results.faceBlendshapes && results.faceBlendshapes.length > 0) {
+                const blendshapes = results.faceBlendshapes[0].categories;
+                const eyeBlinkLeft = blendshapes.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
+                const eyeBlinkRight = blendshapes.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
+                
+                const blinkScore = 1 - (eyeBlinkLeft + eyeBlinkRight);
+                setEyeFocusScore(prev => Math.max(0, Math.min(1, prev * 0.95 + blinkScore * 0.05)));
+              }
+          } else {
+              setIsFaceDetected(false);
+              setEyeFocusScore(prev => Math.max(0, prev * 0.9));
+          }
+        } catch (error) {
+          console.error('Face detection error:', error);
+          setIsFaceDetected(false);
         }
     }
 
@@ -305,22 +332,31 @@ export default function ChildPage() {
 
   useEffect(() => {
     if (audioUrl && audioRef.current) {
-        audioRef.current.play().catch(e => {
-          console.error("Error playing audio", e);
-        });
+      // Reset audio element to ensure fresh playback
+      audioRef.current.src = audioUrl;
+      audioRef.current.load();
+      
+      audioRef.current.play().catch(e => {
+        console.error("Error playing audio", e);
+        toast({ variant: 'destructive', title: 'Audio Error', description: 'Could not play audio. Check browser permissions.' });
+        setIsSpeaking(false);
+      });
     }
-  }, [audioUrl]);
+  }, [audioUrl, toast]);
 
   const handleHearSound = async () => {
     if(!currentLetter) return;
     setIsSpeaking(true);
     try {
         const response = await textToSpeech(currentLetter);
+        if (!response || !response.media) {
+            throw new Error('No audio data received from server');
+        }
+        console.log('Audio generated successfully:', response.media.substring(0, 50) + '...');
         setAudioUrl(response.media);
     } catch (error) {
         console.error("Error generating speech", error);
         toast({ variant: 'destructive', title: 'Oops!', description: 'Could not generate audio for the letter.' });
-    } finally {
         setIsSpeaking(false);
     }
   };
@@ -451,7 +487,17 @@ export default function ChildPage() {
             </Card>
         )}
       </div>
-      <audio ref={audioRef} src={audioUrl ?? undefined} onEnded={() => setIsSpeaking(false)} />
+      <audio 
+        ref={audioRef} 
+        src={audioUrl ?? undefined} 
+        onEnded={() => setIsSpeaking(false)}
+        onError={(e) => {
+          console.error('Audio element error:', e);
+          toast({ variant: 'destructive', title: 'Playback Error', description: 'Failed to play audio.' });
+          setIsSpeaking(false);
+        }}
+        crossOrigin="anonymous"
+      />
     </div>
   );
 }

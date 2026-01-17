@@ -20,31 +20,39 @@ const textToSpeechFlow = ai.defineFlow(
     outputSchema: z.object({media: z.string()}),
   },
   async ({text}) => {
-    const {media} = await ai.generate({
-      model: ai.model('gemini-2.5-flash-preview-tts'),
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {voiceName: 'Algenib'},
+    try {
+      const {media} = await ai.generate({
+        model: ai.model('gemini-2.5-flash-preview-tts'),
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {voiceName: 'Algenib'},
+            },
           },
         },
-      },
-      prompt: text,
-    });
-    if (!media) {
-      throw new Error('no media returned');
+        prompt: text,
+      });
+      if (!media) {
+        throw new Error('no media returned from API');
+      }
+      
+      // Extract base64 audio data
+      const base64Audio = media.url.substring(media.url.indexOf(',') + 1);
+      if (!base64Audio) {
+        throw new Error('Could not extract audio data from response');
+      }
+      
+      const audioBuffer = Buffer.from(base64Audio, 'base64');
+      const wavData = await toWav(audioBuffer);
+
+      return {
+        media: 'data:audio/wav;base64,' + wavData,
+      };
+    } catch (error) {
+      console.error('Text to speech error:', error);
+      throw new Error(`Failed to generate speech for text "${text}": ${error instanceof Error ? error.message : String(error)}`);
     }
-    const audioBuffer = Buffer.from(
-      media.url.substring(media.url.indexOf(',') + 1),
-      'base64'
-    );
-
-    const wavData = await toWav(audioBuffer);
-
-    return {
-      media: 'data:audio/wav;base64,' + wavData,
-    };
   }
 );
 

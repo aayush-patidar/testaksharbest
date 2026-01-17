@@ -10,7 +10,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "postinstall": "mkdir -p public/wasm && cp -r node_modules/@mediapipe/tasks-vision/wasm/* public/wasm/"
+    "postinstall": "node -e \"const fs = require('fs'); const path = require('path'); const src = path.join(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm'); const dest = path.join(__dirname, 'public/wasm'); if (!fs.existsSync(dest)) fs.mkdirSync(dest, {recursive: true}); const files = fs.readdirSync(src); files.forEach(f => fs.copyFileSync(path.join(src, f), path.join(dest, f)));\" || true"
   },
   "dependencies": {
     "@genkit-ai/google-genai": "^1.20.0",

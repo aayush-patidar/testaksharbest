@@ -1,8 +1,9 @@
 export const firebaseConfig = {
-  "projectId": "studio-1218045451-a2705",
-  "appId": "1:373163911561:web:4b1de1e6d03d1a1fe1d958",
-  "apiKey": "AIzaSyCQN-5Cz6yGhSptanzZc4YyP3R-nftPqCc",
-  "authDomain": "studio-1218045451-a2705.firebaseapp.com",
-  "measurementId": "",
-  "messagingSenderId": "373163911561"
+  apiKey: "AIzaSyCZuO4yVQFnLW5Wf3156GGjQ3wZn7yrW_U",
+  authDomain: "akshar-ai-8764b.firebaseapp.com",
+  projectId: "akshar-ai-8764b",
+  storageBucket: "akshar-ai-8764b.firebasestorage.app",
+  messagingSenderId: "317516034730",
+  appId: "1:317516034730:web:678d86ba096ec3dd6796d3",
+  measurementId: "G-316K7T2CXE"
 };

@@ -12,28 +12,60 @@ service cloud.firestore {
     }
 
     function isTeacher() {
-      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Teacher';
+      return isSignedIn() && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Teacher' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Admin'
+      );
     }
 
+    // Users collection
     match /users/{userId} {
-      allow get: if isOwner(userId) || isTeacher();
-      allow list: if isTeacher();
-      allow write: if isOwner(userId) && request.resource.data.uid == userId;
-      allow delete: if false;
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+      allow delete: if isOwner(userId);
     }
 
+    // Sessions collection - for storing student sessions
     match /sessions/{sessionId} {
-      allow get: if isOwner(resource.data.uid) || isTeacher();
+      allow get: if isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isOwner(request.resource.data.uid);
-      allow update, delete: if isOwner(resource.data.uid);
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn();
     }
     
+    // Reports collection - for teacher reports
     match /reports/{reportId} {
-      allow get: if isOwner(resource.data.uid) || isTeacher();
-      allow list: if isTeacher();
-      allow create: if isOwner(request.resource.data.uid);
-      allow update, delete: if isOwner(resource.data.uid);
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn();
+    }
+
+    // Teaching plans
+    match /teachingPlans/{planId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn();
+    }
+
+    // Student data
+    match /studentData/{studentId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn();
+    }
+
+    // Catch-all rule for authenticated users
+    match /{document=**} {
+      allow read, write: if isSignedIn();
     }
   }
 }
