@@ -240,6 +240,7 @@ export default function ChildPage() {
     if (SpeechRecognition) {
         recognitionRef.current = new SpeechRecognition();
         const recognition = recognitionRef.current;
+        recognition.lang = selectedLang;
         recognition.continuous = false;
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
@@ -281,13 +282,7 @@ export default function ChildPage() {
         
         recognition.onend = () => setIsRecording(false);
     }
-  }, [currentLetter, handleInteraction, toast]); 
-
-  useEffect(() => {
-    if(recognitionRef.current) {
-        recognitionRef.current.lang = selectedLang;
-    }
-  }, [selectedLang]);
+  }, [currentLetter, handleInteraction, toast, selectedLang]);
 
 
   useEffect(() => {
