@@ -5,12 +5,14 @@ import { useAuth } from '@/hooks/use-auth';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Volume2, Mic, Check, HelpCircle } from 'lucide-react';
+import { Loader2, Volume2, Mic, Check, HelpCircle, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useFirestore, errorEmitter, FirestorePermissionError } from '@/firebase';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { textToSpeech } from '@/ai/flows/text-to-speech';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { indianAlphabets } from '@/lib/alphabets';
 
 export default function ChildPage() {
   const { user } = useAuth();
@@ -39,12 +41,111 @@ export default function ChildPage() {
   const animationFrameId = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
 
-  // New state variables for live feedback
   const [lastTranscript, setLastTranscript] = useState<{ text: string; confidence: number } | null>(null);
   const [isFaceDetected, setIsFaceDetected] = useState(false);
 
-  const currentLetter = "क";
+  const [selectedLang, setSelectedLang] = useState<string>('hi-IN');
+  const [letterIndex, setLetterIndex] = useState(0);
+
+  const alphabet = useMemo(() => {
+    return indianAlphabets[selectedLang as keyof typeof indianAlphabets];
+  }, [selectedLang]);
+
+  const currentLetter = useMemo(() => {
+    if (!sessionStarted || !alphabet) return '';
+    return alphabet.letters[letterIndex];
+  }, [sessionStarted, alphabet, letterIndex]);
+
+  const handleFinishSession = useCallback(async () => {
+    if (!user || !firestore || attempts === 0) {
+        setSessionStarted(false);
+        return;
+    };
+    setLoading(true);
+
+    const avgLatency = attempts > 0 ? (totalResponseTime / attempts) / 1000 : 0;
+    
+    const sessionData = {
+      uid: user.uid,
+      attempts,
+      errors,
+      avgLatency: parseFloat(avgLatency.toFixed(2)),
+      phonemeScore: parseFloat(phonemeScore.toFixed(2)),
+      eyeFocusScore: parseFloat(eyeFocusScore.toFixed(2)),
+    };
+    
+    try {
+      const sessionWithTimestamp = { ...sessionData, createdAt: serverTimestamp() };
+      const sessionsCollection = collection(firestore, 'sessions');
+      const sessionRef = await addDoc(sessionsCollection, sessionWithTimestamp)
+        .catch((serverError) => {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: sessionsCollection.path, operation: 'create', requestResourceData: sessionWithTimestamp,
+            }));
+            throw serverError;
+        });
+
+      let riskScore = 0;
+      if (attempts > 0 && (sessionData.errors / attempts) > 0.5) riskScore += 30;
+      if (sessionData.avgLatency > 5) riskScore += 30;
+      if (sessionData.phonemeScore < 0.6) riskScore += 25;
+      if (sessionData.eyeFocusScore < 0.6) riskScore += 15;
+      riskScore = Math.min(100, riskScore);
+
+      const riskLevel = riskScore >= 70 ? "High" : riskScore >= 40 ? "Medium" : "Low";
+      const recommendation = riskLevel === "High" ? "Use multisensory spatial learning and phoneme isolation" : riskLevel === "Medium" ? "Reinforce phonics with visual cues" : "Continue standard progression";
+
+      const reportData = {
+        uid: user.uid,
+        sessionId: sessionRef.id,
+        riskScore,
+        riskLevel,
+        confidence: "85%",
+        indicators: ["Errors", "Latency", "Speech clarity", "Attention drift"],
+        recommendation,
+        createdAt: serverTimestamp(),
+      };
+      
+      const reportsCollection = collection(firestore, 'reports');
+      await addDoc(reportsCollection, reportData)
+        .catch(serverError => {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: reportsCollection.path, operation: 'create', requestResourceData: reportData,
+            }));
+            throw serverError;
+        });
+      
+      toast({ title: "Session complete!", description: "Your progress has been saved." });
+      setSessionStarted(false);
+    } catch (error) {
+      console.error("Error finishing session", error)
+      toast({ variant: 'destructive', title: "Oh no!", description: "Could not save your session. Please try again." });
+    } finally {
+      setLoading(false);
+    }
+  }, [user, firestore, attempts, errors, totalResponseTime, phonemeScore, eyeFocusScore, toast]);
   
+  const handleInteraction = useCallback((isError: boolean) => {
+    if (!sessionStarted) return;
+    const responseTime = Date.now() - startTime;
+    setTotalResponseTime(prev => prev + responseTime);
+    setAttempts(prev => prev + 1);
+    if (isError) {
+      setErrors(prev => prev + 1);
+    }
+    setStartTime(Date.now());
+
+    setLetterIndex(prevIndex => {
+        if (!alphabet) return prevIndex;
+        const nextIndex = prevIndex + 1;
+        if (nextIndex >= alphabet.letters.length) {
+            handleFinishSession();
+            return prevIndex;
+        }
+        return nextIndex;
+    });
+  }, [sessionStarted, startTime, alphabet, handleFinishSession]);
+
   useEffect(() => {
     async function createFaceLandmarker() {
         const filesetResolver = await FilesetResolver.forVisionTasks('/wasm');
@@ -54,7 +155,7 @@ export default function ChildPage() {
                 delegate: 'GPU',
             },
             outputFaceBlendshapes: true,
-            outputFaceLandmarks: true, // Need this for detection status
+            outputFaceLandmarks: true,
             runningMode: 'VIDEO',
             numFaces: 1,
         });
@@ -81,15 +182,11 @@ export default function ChildPage() {
               const eyeBlinkLeft = blendshapes.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
               const eyeBlinkRight = blendshapes.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
               
-              // Simplified focus score: 1 is focused, 0 is not. Penalized by blinking.
               const blinkScore = 1 - (eyeBlinkLeft + eyeBlinkRight);
-              
-              // Use a moving average to smooth the score
               setEyeFocusScore(prev => Math.max(0, Math.min(1, prev * 0.95 + blinkScore * 0.05)));
             }
         } else {
             setIsFaceDetected(false);
-            // Optionally decay focus score when no face is detected
             setEyeFocusScore(prev => Math.max(0, prev * 0.9));
         }
     }
@@ -144,7 +241,6 @@ export default function ChildPage() {
         recognitionRef.current = new SpeechRecognition();
         const recognition = recognitionRef.current;
         recognition.continuous = false;
-        recognition.lang = 'hi-IN';
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
 
@@ -185,7 +281,13 @@ export default function ChildPage() {
         
         recognition.onend = () => setIsRecording(false);
     }
-  }, []); 
+  }, [currentLetter, handleInteraction, toast]); 
+
+  useEffect(() => {
+    if(recognitionRef.current) {
+        recognitionRef.current.lang = selectedLang;
+    }
+  }, [selectedLang]);
 
 
   useEffect(() => {
@@ -195,6 +297,7 @@ export default function ChildPage() {
   }, [audioUrl]);
 
   const handleHearSound = async () => {
+    if(!currentLetter) return;
     setIsSpeaking(true);
     try {
         const response = await textToSpeech(currentLetter);
@@ -230,89 +333,26 @@ export default function ChildPage() {
     setEyeFocusScore(0);
     setLastTranscript(null);
     setIsFaceDetected(false);
+    setLetterIndex(0);
     setStartTime(Date.now());
   };
 
-  const handleInteraction = (isError: boolean) => {
-    if (!sessionStarted) return;
-    const responseTime = Date.now() - startTime;
-    setTotalResponseTime(prev => prev + responseTime);
-    setAttempts(prev => prev + 1);
-    if (isError) {
-      setErrors(prev => prev + 1);
-    }
-    setStartTime(Date.now());
-  };
-
-  const handleFinishSession = async () => {
-    if (!user || !firestore) return;
-    setLoading(true);
-
-    const avgLatency = attempts > 0 ? (totalResponseTime / attempts) / 1000 : 0;
-    
-    const sessionData = {
-      uid: user.uid,
-      attempts,
-      errors,
-      avgLatency: parseFloat(avgLatency.toFixed(2)),
-      phonemeScore: parseFloat(phonemeScore.toFixed(2)),
-      eyeFocusScore: parseFloat(eyeFocusScore.toFixed(2)),
-    };
-    
-    try {
-      const sessionWithTimestamp = { ...sessionData, createdAt: serverTimestamp() };
-      const sessionsCollection = collection(firestore, 'sessions');
-      const sessionRef = await addDoc(sessionsCollection, sessionWithTimestamp)
-        .catch((serverError) => {
-            errorEmitter.emit('permission-error', new FirestorePermissionError({
-                path: sessionsCollection.path, operation: 'create', requestResourceData: sessionWithTimestamp,
-            }));
-            throw serverError;
-        });
-
-      let riskScore = 0;
-      if (sessionData.errors > 5) riskScore += 30;
-      if (sessionData.avgLatency > 3) riskScore += 30;
-      if (sessionData.phonemeScore < 0.5) riskScore += 25;
-      if (sessionData.eyeFocusScore < 0.5) riskScore += 15;
-      riskScore = Math.min(100, riskScore); // Cap score at 100
-
-      const riskLevel = riskScore >= 70 ? "High" : riskScore >= 40 ? "Medium" : "Low";
-      const recommendation = riskLevel === "High" ? "Use multisensory spatial learning and phoneme isolation" : riskLevel === "Medium" ? "Reinforce phonics with visual cues" : "Continue standard progression";
-
-      const reportData = {
-        uid: user.uid,
-        sessionId: sessionRef.id,
-        riskScore,
-        riskLevel,
-        confidence: "85%",
-        indicators: ["Errors", "Latency", "Speech clarity", "Attention drift"],
-        recommendation,
-        createdAt: serverTimestamp(),
-      };
-      
-      const reportsCollection = collection(firestore, 'reports');
-      await addDoc(reportsCollection, reportData)
-        .catch(serverError => {
-            errorEmitter.emit('permission-error', new FirestorePermissionError({
-                path: reportsCollection.path, operation: 'create', requestResourceData: reportData,
-            }));
-            throw serverError;
-        });
-      
-      toast({ title: "Session complete!", description: "Your progress has been saved." });
-      setSessionStarted(false);
-    } catch (error) {
-      console.error("Error finishing session", error)
-      toast({ variant: 'destructive', title: "Oh no!", description: "Could not save your session. Please try again." });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const changeLetter = (direction: 'next' | 'prev') => {
+      setLetterIndex(prev => {
+          if (!alphabet) return 0;
+          const newIndex = direction === 'next' ? prev + 1 : prev - 1;
+          if (newIndex >= 0 && newIndex < alphabet.letters.length) {
+              return newIndex;
+          }
+          return prev;
+      })
+  }
 
   const welcomeMessage = useMemo(() => user?.displayName ? `Hi ${user.displayName.split(' ')[0]}, I’m Mitra 👋` : "Hi there, I'm Mitra 👋", [user]);
 
   const avgLatency = attempts > 0 ? (totalResponseTime / attempts) / 1000 : 0;
+  
+  const isLastLetter = alphabet && letterIndex === alphabet.letters.length - 1;
 
   return (
     <div className="container mx-auto flex h-full flex-col items-center justify-center p-4">
@@ -322,8 +362,18 @@ export default function ChildPage() {
         {!sessionStarted ? (
             <Card className="flex flex-col items-center justify-center p-8">
                 <CardTitle className="mb-4 text-2xl">Ready to learn?</CardTitle>
-                <CardContent>
-                    <p className="text-muted-foreground">Click the button below to start your session.</p>
+                <CardContent className="w-full text-left">
+                    <p className="text-muted-foreground text-center mb-4">Select a language to begin.</p>
+                     <Select onValueChange={setSelectedLang} defaultValue={selectedLang}>
+                        <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Select a language" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {Object.entries(indianAlphabets).map(([code, { name }]) => (
+                                <SelectItem key={code} value={code}>{name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </CardContent>
                 <CardFooter>
                     <Button size="lg" onClick={startSession}>Start Session</Button>
@@ -333,16 +383,19 @@ export default function ChildPage() {
             <Card className="text-center relative pt-8">
             <CardHeader>
                 <CardTitle>What letter is this?</CardTitle>
+                 <div className="text-muted-foreground">{alphabet?.name} ({letterIndex + 1} / {alphabet?.letters.length})</div>
             </CardHeader>
             <CardContent className="flex flex-col items-center justify-center">
-                <div className="mb-8 flex h-64 w-64 items-center justify-center rounded-2xl bg-card shadow-2xl">
+                <div className="mb-8 flex h-64 w-64 items-center justify-center rounded-2xl bg-card shadow-2xl relative">
+                    <Button variant="ghost" size="icon" className="absolute left-2 top-1/2 -translate-y-1/2" onClick={() => changeLetter('prev')} disabled={letterIndex === 0}><ArrowLeft /></Button>
                     <span className="text-9xl font-bold text-primary">{currentLetter}</span>
+                    <Button variant="ghost" size="icon" className="absolute right-2 top-1/2 -translate-y-1/2" onClick={() => changeLetter('next')} disabled={isLastLetter}><ArrowRight /></Button>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                    <Button variant="outline" size="lg" onClick={handleHearSound} disabled={isSpeaking}>
+                    <Button variant="outline" size="lg" onClick={handleHearSound} disabled={isSpeaking || !currentLetter}>
                         {isSpeaking ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Volume2 className="mr-2"/>} Hear Sound
                     </Button>
-                    <Button variant="outline" size="lg" onClick={handleSpeak} disabled={isSpeaking}>
+                    <Button variant="outline" size="lg" onClick={handleSpeak} disabled={isSpeaking || !currentLetter}>
                         {isRecording ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Mic className="mr-2"/>} {isRecording ? 'Listening...' : 'Speak'}
                     </Button>
                     <Button variant="secondary" size="lg" className="bg-green-100 text-green-800 hover:bg-green-200" onClick={() => handleInteraction(false)}><Check className="mr-2"/> I Got It</Button>
@@ -355,13 +408,12 @@ export default function ChildPage() {
                 )}
             </CardContent>
             <CardFooter>
-                <Button size="lg" className="w-full" onClick={handleFinishSession} disabled={loading}>
+                <Button size="lg" className="w-full" onClick={handleFinishSession} disabled={loading || attempts === 0}>
                     {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin"/>}
                     Finish Session
                 </Button>
             </CardFooter>
             
-            {/* Live Stats Panel */}
             <div className="absolute top-4 left-4 text-left text-xs bg-black/10 p-2 rounded-md">
                 <h4 className="font-bold mb-1">Live Stats</h4>
                 <p>Attempts: {attempts}</p>
@@ -371,7 +423,6 @@ export default function ChildPage() {
                 <p>Focus: {eyeFocusScore.toFixed(2)}</p>
             </div>
             
-            {/* Camera & Eye Tracking Panel */}
             <div className="absolute top-4 right-4 w-32">
                 <video ref={videoRef} className="w-full aspect-video rounded-md" autoPlay muted playsInline />
                 {!hasCameraPermission && <Alert variant="destructive" className="mt-2 text-xs p-2"><AlertDescription>Camera access needed.</AlertDescription></Alert>}
