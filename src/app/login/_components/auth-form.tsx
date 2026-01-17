@@ -14,7 +14,7 @@ import {
 import { useAuth as useFirebaseAuth } from '@/firebase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Form,
@@ -75,10 +75,16 @@ export function AuthForm() {
 
   const handleAuthError = (error: any) => {
     setLoading(false);
+    let description = error.message || 'An unexpected error occurred.';
+    if (error.code === 'auth/popup-blocked') {
+        description = 'Your browser blocked the Google sign-in pop-up. Please allow pop-ups for this site and try again.';
+    } else if (error.code === 'auth/popup-closed-by-user') {
+        description = 'You closed the sign-in window. Please try again.';
+    }
     toast({
       variant: 'destructive',
       title: 'Authentication Error',
-      description: error.message || 'An unexpected error occurred.',
+      description,
     });
   };
 
@@ -114,7 +120,7 @@ export function AuthForm() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardContent className="p-6">
         <Button variant="outline" className="w-full" onClick={handleGoogleSignIn} disabled={loading}>
           {loading ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -123,8 +129,16 @@ export function AuthForm() {
           )}
           Continue with Google
         </Button>
-      </CardHeader>
-      <CardContent>
+        <div className="relative my-4">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">
+              Or continue with email
+            </span>
+          </div>
+        </div>
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="signin">Sign In</TabsTrigger>
