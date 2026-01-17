@@ -259,13 +259,16 @@ export default function ChildPage() {
         const confidence = result.confidence;
 
         setLastTranscript({ text: currentTranscript, confidence: parseFloat(confidence.toFixed(2)) });
+        
+        const spokenWord = currentTranscript.trim().normalize();
+        const expectedWord = currentLetterRef.current.normalize();
 
-        if (currentTranscript.trim().toLowerCase() === currentLetterRef.current.toLowerCase()) {
+        if (spokenWord === expectedWord) {
           toast({ title: "Correct!", description: `You said "${currentTranscript}"` });
           handleInteractionRef.current(false);
           setPhonemeScore(confidence);
         } else {
-          toast({ variant: 'destructive', title: "Try Again!", description: `You said "${currentTranscript}", but the letter is "${currentLetterRef.current}"` });
+          toast({ variant: 'destructive', title: "Try Again!", description: `You said "${currentTranscript}", but the letter is "${expectedWord}"` });
           handleInteractionRef.current(true);
           setPhonemeScore(0);
         }
@@ -318,6 +321,7 @@ export default function ChildPage() {
     } catch (error) {
         console.error("Error generating speech", error);
         toast({ variant: 'destructive', title: 'Oops!', description: 'Could not generate audio for the letter.' });
+    } finally {
         setIsSpeaking(false);
     }
   };
